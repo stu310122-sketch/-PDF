@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JPG 轉 PDF 轉換器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .drop-zone {
+            transition: all 0.3s ease;
+        }
+        .drop-zone.dragover {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+            transform: scale(1.02);
+        }
+        /* Loading Spinner */
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 4px solid #3b82f6;
+            width: 30px;
+            height: 30px;
+            -webkit-animation: spin 1s linear infinite; /* Safari */
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <div class="bg-white rounded-xl shadow-lg w-full max-w-2xl overflow-hidden">
+        <!-- Header -->
+        <div class="bg-blue-600 p-6 text-center">
+            <h1 class="text-2xl font-bold text-white"><i class="fas fa-file-pdf mr-2"></i>JPG 轉 PDF 工具</h1>
+            <p class="text-blue-100 mt-2 text-sm">簡單、快速、無需上傳到伺服器</p>
+        </div>
+
+        <!-- Content -->
+        <div class="p-6 space-y-6">
+            
+            <!-- Upload Area -->
+            <div id="dropZone" class="drop-zone border-2 border-dashed border-gray-300 rounded-lg p-8 text-center cursor-pointer hover:border-blue-400 group relative">
+                <input type="file" id="fileInput" accept="image/jpeg, image/jpg" multiple class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                <div class="space-y-3 pointer-events-none">
+                    <i class="fas fa-cloud-upload-alt text-4xl text-gray-400 group-hover:text-blue-500 transition-colors"></i>
+                    <p class="text-gray-600 font-medium">點擊選擇或將 JPG 圖片拖放到此處</p>
+                    <p class="text-gray-400 text-xs">(支援多檔選取)</p>
+                </div>
+            </div>
+
+            <!-- Preview Area -->
+            <div id="previewContainer" class="hidden">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="font-semibold text-gray-700">已選取圖片 (<span id="count">0</span>)</h3>
+                    <button id="clearBtn" class="text-red-500 text-sm hover:text-red-700 font-medium">清空列表</button>
+                </div>
+                <div id="imageList" class="grid grid-cols-3 sm:grid-cols-4 gap-4 max-h-60 overflow-y-auto p-2 border rounded bg-gray-50">
+                    <!-- Images will be injected here -->
+                </div>
+            </div>
+
+            <!-- Action Button -->
+            <button id="convertBtn" class="w-full bg-gray-300 text-gray-500 font-bold py-3 px-4 rounded-lg cursor-not-allowed transition-colors flex justify-center items-center gap-2" disabled>
+                轉換為 PDF 下載
+            </button>
+        </div>
+        
+        <!-- Footer -->
+        <div class="bg-gray-50 p-4 text-center text-xs text-gray-400">
+            檔案僅在您的瀏覽器中處理，不會上傳至網路。
+        </div>
+    </div>
+
+    <!-- Overlay Loading -->
+    <div id="loadingOverlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center">
+        <div class="bg-white p-6 rounded-lg shadow-xl flex flex-col items-center">
+            <div class="loader mb-3"></div>
+            <p class="text-gray-700 font-medium">正在轉換中...</p>
+        </div>
+    </div>
+
+    <script>
+        const { jsPDF } = window.jspdf;
+
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const previewContainer = document.getElementById('previewContainer');
+        const imageList = document.getElementById('imageList');
+        const convertBtn = document.getElementById('convertBtn');
+        const countSpan = document.getElementById('count');
+        const clearBtn = document.getElementById('clearBtn');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+
+        let selectedFiles = [];
+
+        // Drag and Drop Visual Feedback
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        ['dragleave', 'drop'].forEach(event => {
+            dropZone.addEventListener(event, () => dropZone.classList.remove('dragover'));
+        });
+
+        // File Selection Handling
+        fileInput.addEventListener('change', handleFiles);
+
+        function handleFiles(e) {
+            const files = Array.from(e.target.files);
+            processFiles(files);
+        }
+
+        function processFiles(files) {
+            // Filter only JPGs
+            const jpgFiles = files.filter(file => file.type === 'image/jpeg' || file.type === 'image/jpg');
+            
+            if (jpgFiles.length === 0 && files.length > 0) {
+                alert('請只上傳 JPG 或 JPEG 格式的圖片。');
+                return;
+            }
+
+            selectedFiles = [...selectedFiles, ...jpgFiles];
+            updateUI();
+        }
+
+        // Clear All
+        clearBtn.addEventListener('click', () => {
+            selectedFiles = [];
+            fileInput.value = ''; // Reset input
+            updateUI();
+        });
+
+        // Update UI (Preview & Button State)
+        function updateUI() {
+            imageList.innerHTML = '';
+            countSpan.innerText = selectedFiles.length;
+
+            if (selectedFiles.length > 0) {
+                previewContainer.classList.remove('hidden');
+                convertBtn.disabled = false;
+                convertBtn.classList.remove('bg-gray-300', 'text-gray-500', 'cursor-not-allowed');
+                convertBtn.classList.add('bg-blue-600', 'text-white', 'hover:bg-blue-700', 'shadow-md');
+                
+                // Generate Previews
+                selectedFiles.forEach((file, index) => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        const div = document.createElement('div');
+                        div.className = 'relative aspect-square bg-gray-200 rounded overflow-hidden border border-gray-300';
+                        
+                        const img = document.createElement('img');
+                        img.src = e.target.result;
+                        img.className = 'w-full h-full object-cover';
+                        
+                        const badge = document.createElement('div');
+                        badge.className = 'absolute top-1 left-1 bg-black bg-opacity-60 text-white text-xs px-1.5 py-0.5 rounded';
+                        badge.innerText = index + 1;
+
+                        div.appendChild(img);
+                        div.appendChild(badge);
+                        imageList.appendChild(div);
+                    };
+                    reader.readAsDataURL(file);
+                });
+
+            } else {
+                previewContainer.classList.add('hidden');
+                convertBtn.disabled = true;
+                convertBtn.classList.add('bg-gray-300', 'text-gray-500', 'cursor-not-allowed');
+                convertBtn.classList.remove('bg-blue-600', 'text-white', 'hover:bg-blue-700', 'shadow-md');
+            }
+        }
+
+        // Conversion Logic
+        convertBtn.addEventListener('click', async () => {
+            if (selectedFiles.length === 0) return;
+
+            loadingOverlay.classList.remove('hidden');
+
+            // Use timeout to allow UI to update (show loading spinner)
+            setTimeout(async () => {
+                try {
+                    const doc = new jsPDF();
+                    const width = doc.internal.pageSize.getWidth();
+                    const height = doc.internal.pageSize.getHeight();
+
+                    for (let i = 0; i < selectedFiles.length; i++) {
+                        if (i > 0) {
+                            doc.addPage();
+                        }
+
+                        const imgData = await readFileAsDataURL(selectedFiles[i]);
+                        const imgProps = doc.getImageProperties(imgData);
+                        
+                        // Calculate aspect ratio to fit image in A4 page
+                        const ratio = imgProps.width / imgProps.height;
+                        const pageRatio = width / height;
+                        
+                        let finalWidth, finalHeight;
+
+                        // Logic to fit image within margins (10mm margin)
+                        const margin = 10;
+                        const maxWidth = width - (margin * 2);
+                        const maxHeight = height - (margin * 2);
+
+                        if (ratio > 1) { // Landscape imageish
+                             if (maxWidth / ratio <= maxHeight) {
+                                finalWidth = maxWidth;
+                                finalHeight = maxWidth / ratio;
+                             } else {
+                                finalHeight = maxHeight;
+                                finalWidth = maxHeight * ratio;
+                             }
+                        } else { // Portrait imageish
+                            if (maxHeight * ratio <= maxWidth) {
+                                finalHeight = maxHeight;
+                                finalWidth = maxHeight * ratio;
+                            } else {
+                                finalWidth = maxWidth;
+                                finalHeight = maxWidth / ratio;
+                            }
+                        }
+
+                        // Center the image
+                        const x = (width - finalWidth) / 2;
+                        const y = (height - finalHeight) / 2;
+
+                        doc.addImage(imgData, 'JPEG', x, y, finalWidth, finalHeight);
+                    }
+
+                    doc.save('converted-images.pdf');
+                } catch (error) {
+                    console.error(error);
+                    alert('轉換過程中發生錯誤，請檢查圖片格式。');
+                } finally {
+                    loadingOverlay.classList.add('hidden');
+                }
+            }, 100);
+        });
+
+        // Helper: Read file as Data URL
+        function readFileAsDataURL(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        }
+    </script>
+</body>
+</html>
